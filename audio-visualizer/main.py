@@ -6,11 +6,6 @@ from __future__ import annotations
 import argparse
 import sys
 
-from src.audio.capture import list_devices, list_loopback_devices, print_device_table, resolve_device
-from src.app import run_visualizer
-from src.visuals import VISUALS
-
-
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         description=(
@@ -36,7 +31,6 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument(
         "--visual",
         default="spectrum",
-        choices=sorted(VISUALS.keys()),
         help="Estilo visual (por defecto: spectrum).",
     )
     parser.add_argument("--width", type=int, default=1280)
@@ -51,6 +45,13 @@ def build_parser() -> argparse.ArgumentParser:
 def main(argv: list[str] | None = None) -> int:
     args = build_parser().parse_args(argv)
 
+    from src.audio.capture import (
+        list_devices,
+        list_loopback_devices,
+        print_device_table,
+        resolve_device,
+    )
+
     if args.list_devices:
         print_device_table(list_devices())
         return 0
@@ -62,6 +63,14 @@ def main(argv: list[str] | None = None) -> int:
             return 1
         print_device_table(devices)
         return 0
+
+    from src.app import run_visualizer
+    from src.visuals import VISUALS
+
+    if args.visual not in VISUALS:
+        known = ", ".join(sorted(VISUALS))
+        print(f"Visual '{args.visual}' desconocido. Disponibles: {known}", file=sys.stderr)
+        return 1
 
     try:
         device = resolve_device(args.device)
