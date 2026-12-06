@@ -1,4 +1,4 @@
-"""Captura de audio del sistema vía WASAPI loopback (Windows)."""
+"""Captura de audio del sistema (macOS vía dispositivo virtual; Windows WASAPI)."""
 
 from __future__ import annotations
 
@@ -6,10 +6,19 @@ import platform
 import queue
 import sys
 from dataclasses import dataclass
-from typing import Callable
 
 import numpy as np
 import sounddevice as sd
+
+# Nombres típicos de drivers virtuales en Mac para “loopback” de Ableton/sistema.
+_MAC_VIRTUAL_INPUT_HINTS = (
+    "blackhole",
+    "loopback",
+    "soundflower",
+    "background music",
+    "vb-cable",
+    "cable",
+)
 
 
 @dataclass(frozen=True)
@@ -20,84 +29,108 @@ class AudioDeviceInfo:
     max_input_channels: int
     max_output_channels: int
     default_samplerate: float
-    is_loopback_candidate: bool
+    is_system_audio_candidate: bool
 
 
-def _wasapi_hostapi_index() -> int | None:
-    for index, api in enumerate(sd.query_hostapis()):
-        if "WASAPI" in api["name"].upper():
-            return index
-    return None
+def _system_name() -> str:
+    return platform.system()
+
+
+def _is_mac_virtual_input(name: str) -> bool:
+    lowered = name.lower()
+    return any(hint in lowered for hint in _MAC_VIRTUAL_INPUT_HINTS)
 
 
 def list_devices() -> list[AudioDeviceInfo]:
     """Lista todos los dispositivos de audio visibles para PortAudio."""
     hostapis = sd.query_hostapis()
+    system = _system_name()
     devices: list[AudioDeviceInfo] = []
+
     for index, device in enumerate(sd.query_devices()):
         api_name = hostapis[device["hostapi"]]["name"]
-        is_wasapi_output = (
-            "WASAPI" in api_name.upper() and int(device["max_output_channels"]) > 0
-        )
+        name = str(device["name"])
+        max_in = int(device["max_input_channels"])
+        max_out = int(device["max_output_channels"])
+
+        if system == "Darwin":
+            # En Mac capturamos un dispositivo de *entrada* virtual (BlackHole, etc.).
+            candidate = max_in > 0 and _is_mac_virtual_input(name)
+        elif system == "Windows":
+            candidate = "WASAPI" in api_name.upper() and max_out > 0
+        else:
+            candidate = max_in > 0
+
         devices.append(
             AudioDeviceInfo(
                 index=index,
-                name=str(device["name"]),
+                name=name,
                 hostapi_name=api_name,
-                max_input_channels=int(device["max_input_channels"]),
-                max_output_channels=int(device["max_output_channels"]),
+                max_input_channels=max_in,
+                max_output_channels=max_out,
                 default_samplerate=float(device["default_samplerate"]),
-                is_loopback_candidate=is_wasapi_output,
+                is_system_audio_candidate=candidate,
             )
         )
     return devices
 
 
-def list_loopback_devices() -> list[AudioDeviceInfo]:
+def list_system_audio_devices() -> list[AudioDeviceInfo]:
     """
-    Dispositivos aptos para captura loopback.
+    Dispositivos recomendados para capturar lo que reproduce Ableton.
 
-    En Windows/WASAPI el loopback se abre sobre un dispositivo de *salida*
-    (por ejemplo Speakers / Headphones), no sobre un micrófono.
+    - macOS: entradas virtuales (BlackHole / Loopback / …)
+    - Windows: salidas WASAPI (loopback)
+    - otros: cualquier entrada
     """
-    devices = [d for d in list_devices() if d.is_loopback_candidate]
-    if devices:
-        return devices
+    preferred = [d for d in list_devices() if d.is_system_audio_candidate]
+    if preferred:
+        return preferred
 
-    # Fallback fuera de Windows: entradas normales para desarrollo/pruebas.
+    # Fallback: cualquier entrada (micrófono) para poder probar la UI.
     return [d for d in list_devices() if d.max_input_channels > 0]
+
+
+# Alias usados por la CLI / README anteriores.
+list_loopback_devices = list_system_audio_devices
 
 
 def print_device_table(devices: list[AudioDeviceInfo] | None = None) -> None:
     devices = devices if devices is not None else list_devices()
-    print(f"{'IDX':>4}  {'IN':>3}  {'OUT':>3}  {'LOOP':>4}  HOSTAPI / NOMBRE")
+    print(f"{'IDX':>4}  {'IN':>3}  {'OUT':>3}  {'SYS':>3}  HOSTAPI / NOMBRE")
     print("-" * 72)
     for device in devices:
-        loop = "yes" if device.is_loopback_candidate else "-"
+        sys_flag = "yes" if device.is_system_audio_candidate else "-"
         print(
             f"{device.index:4d}  {device.max_input_channels:3d}  "
-            f"{device.max_output_channels:3d}  {loop:>4}  "
+            f"{device.max_output_channels:3d}  {sys_flag:>3}  "
             f"{device.hostapi_name} / {device.name}"
         )
 
 
 def resolve_device(device_arg: str | int | None) -> AudioDeviceInfo:
-    loopback = list_loopback_devices()
-    if not loopback:
+    candidates = list_system_audio_devices()
+    if not candidates:
+        if _system_name() == "Darwin":
+            raise RuntimeError(
+                "No hay dispositivos de captura. En Mac instala BlackHole "
+                "(https://existential.audio/blackhole/) y vuelve a listar con "
+                "`python main.py --list-system`."
+            )
         raise RuntimeError(
             "No se encontraron dispositivos de audio. "
             "¿Está instalado PortAudio / el runtime de sounddevice?"
         )
 
     if device_arg is None:
-        # Preferir el output por defecto del host WASAPI si existe.
-        wasapi = _wasapi_hostapi_index()
-        if wasapi is not None:
-            default_out = sd.query_hostapis()[wasapi].get("default_output_device", -1)
-            for device in loopback:
-                if device.index == default_out:
-                    return device
-        return loopback[0]
+        # Preferir BlackHole 2ch si existe; si no, el primer candidato.
+        for device in candidates:
+            if "blackhole 2ch" in device.name.lower():
+                return device
+        for device in candidates:
+            if "blackhole" in device.name.lower():
+                return device
+        return candidates[0]
 
     if isinstance(device_arg, int) or str(device_arg).isdigit():
         index = int(device_arg)
@@ -107,7 +140,7 @@ def resolve_device(device_arg: str | int | None) -> AudioDeviceInfo:
         raise ValueError(f"No existe el dispositivo con índice {index}.")
 
     needle = str(device_arg).lower()
-    matches = [d for d in loopback if needle in d.name.lower()]
+    matches = [d for d in candidates if needle in d.name.lower()]
     if not matches:
         matches = [d for d in list_devices() if needle in d.name.lower()]
     if not matches:
@@ -131,10 +164,11 @@ class AudioCapture:
         self.channels = channels
         self._queue: queue.Queue[np.ndarray] = queue.Queue(maxsize=32)
         self._stream: sd.InputStream | None = None
-        self._use_loopback = (
-            platform.system() == "Windows"
+        self._use_wasapi_loopback = (
+            _system_name() == "Windows"
             and "WASAPI" in device.hostapi_name.upper()
             and device.max_output_channels > 0
+            and device.max_input_channels == 0
         )
 
     def _callback(
@@ -156,14 +190,16 @@ class AudioCapture:
 
     def start(self) -> None:
         extra_settings = None
-        if self._use_loopback:
-            # Captura lo que sale por el dispositivo (Ableton, Spotify, etc.).
+        if self._use_wasapi_loopback:
             extra_settings = sd.WasapiSettings(loopback=True)
-
-        # En loopback, PortAudio usa el dispositivo de salida como "input".
-        channels = min(self.channels, max(self.device.max_output_channels, 1))
-        if not self._use_loopback:
+            channels = min(self.channels, max(self.device.max_output_channels, 1))
+            mode = "WASAPI loopback"
+        else:
             channels = min(self.channels, max(self.device.max_input_channels, 1))
+            if _system_name() == "Darwin" and self.device.is_system_audio_candidate:
+                mode = "Core Audio (dispositivo virtual)"
+            else:
+                mode = "entrada estándar"
         self.channels = channels
 
         self._stream = sd.InputStream(
@@ -176,7 +212,6 @@ class AudioCapture:
             extra_settings=extra_settings,
         )
         self._stream.start()
-        mode = "WASAPI loopback" if self._use_loopback else "entrada estándar"
         print(
             f"Capturando ({mode}): [{self.device.index}] {self.device.name} "
             f"@ {self.samplerate} Hz, {self.channels} ch"

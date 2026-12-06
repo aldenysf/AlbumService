@@ -1,32 +1,35 @@
 #!/usr/bin/env python3
-"""Punto de entrada del visualizador de audio."""
+"""Punto de entrada del visualizador de audio (pensado para macOS)."""
 
 from __future__ import annotations
 
 import argparse
 import sys
 
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         description=(
-            "Visualizador de audio en tiempo real. En Windows captura la salida "
-            "del sistema (Ableton, etc.) vía WASAPI loopback."
+            "Visualizador de audio en tiempo real para Mac. Captura Ableton "
+            "vía BlackHole (dispositivo virtual) + FFT + espectro."
         )
     )
     parser.add_argument(
         "--list-devices",
         action="store_true",
-        help="Lista dispositivos de audio y sale.",
+        help="Lista todos los dispositivos de audio y sale.",
     )
     parser.add_argument(
+        "--list-system",
         "--list-loopback",
         action="store_true",
-        help="Lista solo candidatos a loopback (salidas WASAPI) y sale.",
+        dest="list_system",
+        help="Lista candidatos para audio del sistema (BlackHole, etc.) y sale.",
     )
     parser.add_argument(
         "--device",
         default=None,
-        help="Índice o nombre (parcial) del dispositivo de salida a capturar.",
+        help="Índice o nombre (parcial) del dispositivo a capturar (ej. BlackHole).",
     )
     parser.add_argument(
         "--visual",
@@ -47,7 +50,7 @@ def main(argv: list[str] | None = None) -> int:
 
     from src.audio.capture import (
         list_devices,
-        list_loopback_devices,
+        list_system_audio_devices,
         print_device_table,
         resolve_device,
     )
@@ -56,10 +59,14 @@ def main(argv: list[str] | None = None) -> int:
         print_device_table(list_devices())
         return 0
 
-    if args.list_loopback:
-        devices = list_loopback_devices()
+    if args.list_system:
+        devices = list_system_audio_devices()
         if not devices:
-            print("No hay dispositivos loopback disponibles.", file=sys.stderr)
+            print(
+                "No hay candidatos de audio del sistema. "
+                "En Mac instala BlackHole: https://existential.audio/blackhole/",
+                file=sys.stderr,
+            )
             return 1
         print_device_table(devices)
         return 0
@@ -76,8 +83,8 @@ def main(argv: list[str] | None = None) -> int:
         device = resolve_device(args.device)
     except (RuntimeError, ValueError) as exc:
         print(f"Error de dispositivo: {exc}", file=sys.stderr)
-        print("\nCandidatos loopback:", file=sys.stderr)
-        print_device_table(list_loopback_devices())
+        print("\nDispositivos disponibles:", file=sys.stderr)
+        print_device_table(list_devices())
         return 1
 
     try:
@@ -91,12 +98,12 @@ def main(argv: list[str] | None = None) -> int:
             num_bands=args.bands,
             fullscreen=args.fullscreen,
         )
-    except Exception as exc:  # noqa: BLE001 — mostrar error amigable al usuario final
+    except Exception as exc:  # noqa: BLE001
         print(f"No se pudo iniciar el visualizador: {exc}", file=sys.stderr)
         print(
-            "Consejo: ejecuta `python main.py --list-loopback` y elige el "
-            "dispositivo de salida por el que reproduce Ableton "
-            "(p. ej. Speakers / Headphones).",
+            "Consejo (Mac): instala BlackHole, crea un Multi-Output "
+            "(Altavoces + BlackHole), pon Ableton a salir por ese Multi-Output "
+            "y ejecuta: python main.py --device BlackHole",
             file=sys.stderr,
         )
         return 1

@@ -26,7 +26,7 @@ def run_visualizer(
         raise ValueError(f"Visual '{visual_name}' desconocido. Disponibles: {known}")
 
     pygame.init()
-    pygame.display.set_caption("Audio Visualizer — WASAPI loopback")
+    pygame.display.set_caption("Audio Visualizer — macOS / BlackHole")
     flags = pygame.RESIZABLE
     if fullscreen:
         flags |= pygame.FULLSCREEN
