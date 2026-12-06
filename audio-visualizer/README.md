@@ -13,9 +13,19 @@ Visualizador de audio en tiempo real para **Mac**. Captura lo que reproduce **Ab
 ## Requisitos
 
 - macOS
-- Python 3.10+
+- **Python 3.11, 3.12 o 3.13** (evita 3.14: rompe `pygame.font` en Mac)
 - [BlackHole 2ch](https://existential.audio/blackhole/) (gratis) — o Loopback / similar
 - Ableton Live
+
+Si tienes Python 3.14 por defecto:
+
+```bash
+brew install python@3.12
+rm -rf .venv
+/opt/homebrew/bin/python3.12 -m venv .venv
+source .venv/bin/activate
+pip install -r requirements.txt
+```
 
 ## Instalación de BlackHole
 
@@ -102,6 +112,7 @@ Para un estilo nuevo: crea `src/visuals/mi_visual.py` heredando de `Visual`, imp
 | Oyes Ableton pero barras en cero | Ableton debe salir por el **Multi-Output** (no solo por Altavoces). El visualizador debe usar `--device BlackHole` |
 | Escuchas doble o eco | En el Multi-Output, deja una sola casilla de “Drift Correction” según Apple; no dupliques rutas |
 | `zsh: command not found: .run.ps1` | Estás en zsh de Mac: usa `./run.sh` o `python main.py`, no el `.ps1` de Windows |
+| `font module not available` / circular import en `pygame.font` | Estás en Python 3.14. Usa 3.12: `brew install python@3.12`, borra `.venv` y vuelve a crear el entorno |
 | Permiso de micrófono | macOS puede pedir acceso al micrófono/entrada la primera vez — acéptalo para Terminal o Python |
 
 ## Licencia

@@ -11,6 +11,24 @@ from .audio.capture import AudioCapture, AudioDeviceInfo
 from .visuals import VISUALS
 
 
+def _try_load_font(size: int = 18) -> pygame.font.Font | None:
+    """pygame.font falla en algunos Python 3.14; el visual sigue sin HUD."""
+    try:
+        if not pygame.font.get_init():
+            pygame.font.init()
+        for name in ("menlo", "monaco", "consolas", "dejavusansmono", None):
+            try:
+                font = pygame.font.SysFont(name, size) if name else pygame.font.Font(None, size)
+                # Fuerza carga real (algunos builds fallan solo al renderizar).
+                font.render("ok", True, (255, 255, 255))
+                return font
+            except Exception:  # noqa: BLE001
+                continue
+    except Exception as exc:  # noqa: BLE001
+        print(f"Aviso: HUD de texto desactivado ({exc})", file=sys.stderr)
+    return None
+
+
 def run_visualizer(
     device: AudioDeviceInfo,
     visual_name: str = "spectrum",
@@ -25,14 +43,15 @@ def run_visualizer(
         known = ", ".join(sorted(VISUALS))
         raise ValueError(f"Visual '{visual_name}' desconocido. Disponibles: {known}")
 
-    pygame.init()
+    # Evita inicializar el submódulo font roto en pygame+Python 3.14.
+    pygame.display.init()
     pygame.display.set_caption("Audio Visualizer — macOS / BlackHole")
     flags = pygame.RESIZABLE
     if fullscreen:
         flags |= pygame.FULLSCREEN
     screen = pygame.display.set_mode((width, height), flags)
     clock = pygame.time.Clock()
-    font = pygame.font.SysFont("consolas", 18)
+    font = _try_load_font(18)
 
     visual = VISUALS[visual_name](width, height)
     analyzer = SpectrumAnalyzer(
@@ -68,13 +87,14 @@ def run_visualizer(
             bass, mids, highs = analyzer.energy_groups()
             visual.draw(screen, bands, bass, mids, highs, dt)
 
-            hud = (
-                f"{visual.name} | {device.name[:48]} | "
-                f"bass {bass:.2f} mids {mids:.2f} highs {highs:.2f} | "
-                f"{clock.get_fps():.0f} fps | Esc/Q salir"
-            )
-            text = font.render(hud, True, (220, 220, 230))
-            screen.blit(text, (16, 12))
+            if font is not None:
+                hud = (
+                    f"{visual.name} | {device.name[:48]} | "
+                    f"bass {bass:.2f} mids {mids:.2f} highs {highs:.2f} | "
+                    f"{clock.get_fps():.0f} fps | Esc/Q salir"
+                )
+                text = font.render(hud, True, (220, 220, 230))
+                screen.blit(text, (16, 12))
             pygame.display.flip()
 
     pygame.quit()
